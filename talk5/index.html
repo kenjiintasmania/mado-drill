@@ -218,7 +218,7 @@
 </div>
 <script>
 "use strict";
-var APP_VER = "talk5 0.5";
+var APP_VER = "talk5 0.6";
 var AI_URL  = "https://www.google.com/search?udm=50";
 var SEC     = 300;                       /* 5分。本番と同じ長さ */
 var $ = function(id){ return document.getElementById(id); };
@@ -349,11 +349,11 @@ function promptText(){
 +"  Say it and stop. Do not ask me anything after it.\n"
 +"  That lets me ask \"Did you ...?\", \"Can you ...?\", \"Have you ever ...?\", \"Where ...?\", \"Why ...?\".\n"
 +"\n"
-+"[The first 2 minutes: help me]\n"
++"[Your first 4 replies: help me]\n"
 +"・End every turn with a question, so I always have something to answer.\n"
 +"・Keep questions easy: name, age, food, sport, music, school.\n"
 +"\n"
-+"[After that: make me carry it]\n"
++"[From your 5th reply on: make me carry it]\n"
 +"・Sometimes answer in one short line and DO NOT ask me anything.\n"
 +"  Then wait. Let the silence sit. I have to start the next topic.\n"
 +"・If I stay quiet, do not rescue me right away. Wait one turn.\n"
@@ -395,20 +395,27 @@ function paint(){
   $("clk").className  = "big" + (hot ? " warn" : "");
   $("bar").className  = hot ? "warn" : "";
 }
+/* のこり時間は「押した回数」ではなく時計から出す。
+   AIのタブを見ているあいだ、この画面は裏に回る。ブラウザは裏のタブのタイマーを間引くので、
+   1秒ずつ引き算する方式だと5分が5分でなくなる。 */
+var endAt = 0, lastLeft = SEC;
 function tick(){
-  left--;
+  var now = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+  for (var i = 0; i < MARKS.length; i++) {            /* 間引かれて秒が飛んでも、またいだ合図は出す */
+    if (lastLeft > MARKS[i][0] && now <= MARKS[i][0] && now > 0) { $("say").innerHTML = MARKS[i][1]; }
+  }
+  left = now; lastLeft = now;
   if (left <= 0) { left = 0; paint(); stop(true); return; }
   paint();
-  for (var i = 0; i < MARKS.length; i++) {
-    if (left === MARKS[i][0]) { $("say").innerHTML = MARKS[i][1]; break; }
-  }
 }
 function start(){
   if (running) { stop(false); return; }
+  if (left <= 0) { left = SEC; paint(); }             /* 0:00 のまま押したら、5:00 からやり直す */
   running = true; $("btnGo").textContent = "ストップ"; $("btnGo").className = "h";
   $("fin").hidden = true;
   $("say").innerHTML = "はじめ！　<b>手札は見ていい。</b>だまらないことだけ考える。";
-  tid = setInterval(tick, 1000);
+  endAt = Date.now() + left * 1000; lastLeft = left;
+  tid = setInterval(tick, 250);
 }
 function stop(finished){
   running = false; clearInterval(tid); tid = null;
@@ -431,6 +438,7 @@ function reset(){
   $("say").innerHTML = "ゴールは<b>1つだけ</b>。5分のあいだ、だまらないこと。下の手札は<b>見ていい</b>。";
 }
 paint();
+document.addEventListener("visibilitychange", function(){ if (running && !document.hidden) tick(); });
 $("btnGo").addEventListener("click", start);
 $("btnRe").addEventListener("click", reset);
 $("btnAgain").addEventListener("click", function(){ reset(); window.scrollTo({ top:0, behavior:"smooth" }); });
@@ -498,15 +506,16 @@ function looksLikePrompt5(s){ return /13-year-old junior high school student in 
 function parseLog(raw){
   var lines = String(raw == null ? "" : raw).replace(/\r/g, "").split("\n");
   var inBlock = false, sawBlock = false, turns = [];
-  var clean = function(l){ return l.replace(/^\s*(?:[0-9０-９]+\s*[.．)）:：]|[・\-–—*])\s*/, "").replace(/\*\*/g, "").trim(); };
+  /* 太字の印 ** や ` を先に外してから番号を外す（「**1.** Hi」の 1 を語に数えないため） */
+  var clean = function(l){ return l.replace(/\*\*|`/g, "").replace(/^\s*(?:[0-9０-９]+\s*[.．)）:：]|[・\-–—*>])\s*/, "").trim(); };
+  var real  = function(s){ return /[A-Za-z0-9０-９ぁ-んァ-ヶ一-龠]/.test(s); };   /* 記号だけの行は入れない。日本語だけの文は1ターンに数える */
   lines.forEach(function(line){
-    var m = line.match(SEP5);
-    if (m) {
-      if (/MY\s*LINES|言ったこと|いったこと/i.test(m[1])) { inBlock = true; sawBlock = true; }
-      else if (/END|ここまで|おわり/i.test(m[1])) { inBlock = false; }
-      return;
-    }
-    if (inBlock) { var s = clean(line); if (s && !/^\(my .* message\)$/i.test(s)) turns.push(s); }
+    /* 見出しは ===== が無くても、# や ** で飾られていても読む */
+    var bare = line.replace(/[=＝*#`>\-–—_\s]/g, "");
+    if (/^MYLINES$/i.test(bare) || /^(わたし|私)?が?(言|い)ったこと$/.test(bare)) { inBlock = true; sawBlock = true; return; }
+    if (/^END$/i.test(bare) || /^ここまで$/.test(bare)) { inBlock = false; return; }
+    if (SEP5.test(line)) return;
+    if (inBlock) { var s = clean(line); if (s && real(s) && !/^\(my .* message\)$/i.test(s)) turns.push(s); }
   });
   if (!sawBlock) {
     lines.forEach(function(line){ var s = clean(line); if (s && /[A-Za-zァ-ヶ]/.test(s)) turns.push(s); });
@@ -535,7 +544,9 @@ function scoreLog(raw){
       var s = normS(part.replace(/[.!?。！？]+$/, ""));
       if (!s) return;
       var guard = 0;
+      var isReact = function(x){ return REACTS.some(function(r){ return r[1].test(x); }) || ADJ.test(x); };
       while (guard++ < 4) {                              /* 文頭の oh / wow / well / yes などを外す */
+        if (isReact(s)) break;                           /* "No way" の no を外さない */
         var m = s.match(/^(oh|ah|hmm|mmm|um|uh|wow|well|yes|yeah|no|ok|okay|so|and|but|then)\b ?/);
         if (!m || s === m[1]) break;
         if (m[1] === "wow") react["Wow!"] = 1;
@@ -649,13 +660,16 @@ function openRight(){
   var y = (screen.availTop  || 0);
   var win = null;
   try {
+    /* noopener を付けると window.open は成功しても null を返す。開けたかどうかを知るために付けない。
+       かわりに、開いたあとで opener を切る。 */
     win = window.open(AI_URL, "aiRight",
-      "popup=yes,noopener,width=" + w + ",height=" + h + ",left=" + x + ",top=" + y);
+      "popup=yes,width=" + w + ",height=" + h + ",left=" + x + ",top=" + y);
+    if (win) { try { win.opener = null; } catch(e2){} }
   } catch(e){ win = null; }
   if (win) {
     $("msgCopy").textContent = "コピーして右半分にひらきました";
     document.body.classList.add("tight"); $("btnTight").textContent = "ふつうの表示";
-    $("say").innerHTML = "この画面を<b>左半分</b>に寄せてください。やり方は上に書いてあります。";
+    $("say").innerHTML = "この窓を<b>左半分</b>に寄せてください（Windows：<b>Windowsキー＋←</b>／Chromebook：最大化ボタンを長おし）。";
     return true;
   }
   window.open(AI_URL, "_blank", "noopener");
