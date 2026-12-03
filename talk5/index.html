@@ -16,6 +16,7 @@
 <style>
   :root{ --ink:#1f2430; --sub:#5a6473; --line:#dfe4ec; --em:#1f6d4a; --hot:#c2410c; --bg:#f6f9f7; }
   *{box-sizing:border-box}
+  [hidden]{ display:none !important; }   /* .row の display:flex が hidden を打ち消すのを防ぐ */
   body{ margin:0; background:var(--bg); color:var(--ink);
         font-family:"Noto Sans CJK JP","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;
         font-size:16px; line-height:1.55; }
@@ -94,6 +95,10 @@
   .next .en{ display:inline-block; background:#fff; border:1.5px solid #f3cdb6; border-radius:7px; padding:1px 8px; margin:3px 4px 0 0; font-weight:600; }
   .kanaList{ margin-top:8px; font-size:13.5px; background:#fff7ec; border:1.5px solid #e8c9a3; border-radius:9px; padding:7px 10px; color:#5a3a1a; }
   .flag{ margin-top:8px; font-size:13px; background:#fff4e6; border:1.5px solid #b45309; border-radius:9px; padding:7px 10px; color:#7c3d00; }
+  .sendBox{ margin-top:8px; font-size:13.5px; border:1.5px solid var(--line); border-radius:9px; padding:7px 10px; background:#f7f9f8; }
+  .sendBox.ok{ border-color:var(--em); background:#e8f4ee; color:#1f4a35; }
+  .sendBox.ng{ border-color:var(--hot); background:#fff1e8; color:#7c3d00; }
+  .sendBox button{ margin-left:8px; padding:5px 12px; font-size:14px; }
   .formula{ margin-top:10px; font-size:12px; line-height:1.6; color:var(--sub); background:#f7f9f8; border:1px dashed var(--line); border-radius:9px; padding:8px 10px; }
   .formula b{ color:var(--ink); }
   body.tight .tile .val{ font-size:21px; } body.tight .formula{ font-size:11px; }
@@ -175,6 +180,11 @@
   <div class="hint">AIに <b>finish</b>（または <b>おわり</b>）と送ると、自分が言った文だけが並んで出てきます。
     <b>それをぜんぶコピーして、ここにはります。</b>数えるのはこのアプリです。AIには数えさせません。</div>
   <textarea id="inLog" style="height:130px;margin-top:8px;background:#fff" placeholder="===== MY LINES =====&#10;1. Hi, I'm Ken.&#10;2. I like サッカー. How about you?&#10;===== END ====="></textarea>
+  <div class="row" id="idRow" hidden style="font-size:15px">
+    学年 <select id="inCls"><option value="">-</option><option value="1">1年</option><option value="2">2年</option><option value="3">3年</option></select>
+    番号 <input id="inNum" inputmode="numeric" style="width:64px;font:inherit;padding:6px 8px;border:1.5px solid var(--line);border-radius:8px;text-align:center">
+    <span class="hint" style="margin:0">名前は入れません。入れると、点が先生のスプレッドシートに届きます</span>
+  </div>
   <div class="row"><button class="p" id="btnScore">ふりかえりを出す</button><span class="ok" id="msgScore"></span></div>
 </div>
 
@@ -187,6 +197,8 @@
   <div class="next" id="nextMove"></div>
   <div class="kanaList" id="kanaList" hidden></div>
   <div class="flag" id="scoreFlag" hidden></div>
+  <div class="sendBox" id="sendBox" hidden><span id="sendMsg"></span>
+    <button id="btnSend" hidden>先生に送る</button></div>
   <div class="formula">
     <b>数え方（ぜんぶ機械で数えています。配点は仮置き）</b><br>
     <b>質問パターン（10点）</b>＝2段目のカードのうち、<b>何種類</b>の出だしで質問できたか。1種類2点、5種類で満点。
@@ -197,7 +209,7 @@
     <b>次の一手</b>＝質問パターンが5種類未満なら、まだ使っていない出だしを1つ。
   </div>
   <div class="row"><button id="btnCopyScore">ふりかえりをコピー</button><span class="ok" id="msgCopyScore"></span></div>
-  <div class="hint" style="margin-top:8px"><b>この点は成績と関係ありません。</b>記録も送信もしていません。<br>
+  <div class="hint" style="margin-top:8px"><b>この点は成績と関係ありません。</b><span id="privNote">記録も送信もしていません。</span><br>
     <b>楽しかったかどうかは、測っていません。</b>それはここに出ていない、いちばん大事なことです。</div>
 </div>
 
@@ -210,7 +222,7 @@
 </div>
 
 <footer>
-  点はつけません。記録もしません。送信もしません。ページを閉じると消えます。<br>
+  <span id="footNote">記録もしません。送信もしません。ページを閉じると消えます。</span><br>
   <b>手札を見るのは、ずるではありません。</b>見ながらでも止まらなければ、それが今日の勝ちです。<br>
   AIはまちがいを直しません。通じればいい、という練習です。
 </footer>
@@ -218,8 +230,13 @@
 </div>
 <script>
 "use strict";
-var APP_VER = "talk5 0.6";
+var APP_VER = "talk5 0.8";
 var AI_URL  = "https://www.google.com/search?udm=50";
+/* ふりかえりを先生の成績ブックへ1行追記する。送り先は英検・自学と同じ成績用 GAS（score_gas）。
+   受け側は kind:"talk5" の分岐（score_gas_talk5_block.gs）。それが入る前に届いても、
+   score_gas は「未知の kind」で止めるだけで、ほかのタブには何も書かない。
+   空にすると送信しない。学年・番号の欄も出ない。 */
+var TALK5_GAS_URL = "https://script.google.com/macros/s/AKfycbzJ2HThmRaf6Okkj682KOlxULwv_uQEtrdwbxCFyqOB5w8yKHa5bRpB9VTCEU3R2bCt/exec";
 var SEC     = 300;                       /* 5分。本番と同じ長さ */
 var $ = function(id){ return document.getElementById(id); };
 $("ver").textContent = APP_VER;
@@ -626,9 +643,104 @@ function renderScore(){
     + (flags.length ? "注意：" + flags.join(" ").replace(/<[^>]+>/g, "") + "\n" : "")
     + "スプシ用（総合/質問種類/リアクション種類/文/語数）：\t" + [s.total, s.pats.length, s.reacts.length, s.sents, s.words].join("\t") + "\n"
     + "※この点は成績と関係ありません。楽しかったかどうかは測っていません。";
+  lastScore = s; lastRaw = raw; trySend(false);
   $("secScore").hidden = false; $("msgScore").textContent = "";
   $("secScore").scrollIntoView({ behavior:"smooth", block:"start" });
 }
+/* ─────────── 先生のスプレッドシートへ送る ───────────
+   送るのは 学年・番号・点と種類だけ。名前と会話の中身は送らない。
+   同じふりかえりは1回しか送らない（ボタンを何度押しても行はふえない）。
+   送り方は fetch(no-cors)。届かなければ必ず失敗になるので、失敗を画面に出せる。
+   応答の中身は読めない（分かるのは「届いたか」まで。行が入ったかは先生が確認）。 */
+var lastScore = null, lastRaw = "", sentKeys = {}, sending = false;
+function han5(s){ return String(s == null ? "" : s).replace(/[０-９]/g, function(c){ return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/[^0-9]/g, ""); }
+function keyOf(cls, num, raw){ var h = 0, x = cls + "|" + num + "|" + raw; for (var i = 0; i < x.length; i++) { h = (h * 31 + x.charCodeAt(i)) | 0; } return String(h); }
+function setSend(cls, msg, showBtn, btnText){
+  $("sendBox").hidden = false; $("sendBox").className = "sendBox" + (cls ? " " + cls : "");
+  $("sendMsg").innerHTML = msg; $("btnSend").hidden = !showBtn; if (btnText) $("btnSend").textContent = btnText;
+}
+function trySend(manual){
+  if (!TALK5_GAS_URL) { $("sendBox").hidden = true; return; }
+  var s = lastScore; if (!s || sending) return;
+  if (s.n === 0) { setSend("", "自分の文が読み取れなかったので、先生には送っていません。", false); return; }
+  var cls = $("inCls").value, num = han5($("inNum").value);
+  if (!cls || !num) { setSend("ng", "<b>学年と番号が入っていないので、まだ先生に送っていません。</b>②の欄に入れてから押してください。", true, "先生に送る"); return; }
+  var key = keyOf(cls, num, lastRaw);
+  if (sentKeys[key]) { setSend("ok", "このふりかえりは、もう先生に届いています ✓", false); return; }
+  var label = function(k){ return PATS.filter(function(x){ return x[0] === k; })[0][1]; };
+  var payload = { kind:"talk5", ver:APP_VER, cls:cls, num:num, total:s.total,
+    qKinds:s.pats.length, qPts:s.qPts, qCount:s.qCount, rKinds:s.reacts.length, rPts:s.rPts,
+    sents:s.sents, sPts:s.sPts, words:s.words, turns:s.n,
+    pats:s.pats.map(label).join(" / "), reacts:s.reacts.join(" / "), kana:s.kana.join("、"),
+    block:(s.sawBlock ? "あり" : "なし（AIの文がまじっている可能性）") };
+  sending = true; setSend("", "先生に送っています…", false);
+  postGas(payload, 0, function(how, msg){
+    sending = false;
+    var fb = "点は上に出ています。「ふりかえりをコピー」で先生に見せることもできます。";
+    if (how === "ok") { sentKeys[key] = 1; setSend("ok", "<b>先生のスプレッドシートに届きました ✓</b>（学年・番号・点だけ。名前と会話の中身は送っていません）", false); }
+    else if (how === "notready") setSend("ng", "<b>先生の表が、まだ受け取る準備中です。</b>" + fb, true, "もう一度送る");
+    else if (how === "busy")     setSend("ng", "<b>いま混みあっています。</b>少し待ってから、もう一度押してください。", true, "もう一度送る");
+    else if (how === "error")    setSend("ng", "<b>送れませんでした</b>（" + escSend(msg) + "）。" + fb, true, "もう一度送る");
+    else if (how === "odd")      setSend("ng", "<b>届いたかどうか、確かめられませんでした。</b>もう一度押してください。だめなら、" + fb, true, "もう一度送る");
+    else                         setSend("ng", "<b>送れませんでした。</b>ネットを確かめて、もう一度押してください。" + fb, true, "もう一度送る");
+  });
+}
+function escSend(s){ return String(s == null ? "" : s).slice(0, 80).replace(/[&<>"]/g, function(c){ return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]; }); }
+/* 成績用 GAS は、本文をそのまま JSON として読む（英検・自学と同じ送り方）。返事も読める。
+   返事：ok＝書けた／busy＝混雑（こちらで3回まで送りなおす）／error＝書いていない。
+   返事が JSON でない（ログイン画面など）は「確かめられない」として扱い、届いたことにしない。 */
+var SEND_TIMEOUT = 15000, BUSY_WAIT = 1500;
+function postGas(payload, tryN, cb){
+  var ac = (typeof AbortController === "function") ? new AbortController() : null, fin = false;
+  var end = function(how, msg){ if (fin) return; fin = true; clearTimeout(timer); cb(how, msg); };
+  var timer = setTimeout(function(){ if (ac) ac.abort(); end("net"); }, SEND_TIMEOUT);
+  var opt = { method:"POST", headers:{ "Content-Type":"text/plain;charset=utf-8" }, body:JSON.stringify(payload) };
+  if (ac) opt.signal = ac.signal;
+  try {
+    fetch(TALK5_GAS_URL, opt).then(function(r){ return r.text(); }).then(function(tx){
+      var j = null; try { j = JSON.parse(tx); } catch(e){}
+      if (!j || typeof j !== "object") return end("odd");
+      if (j.result === "ok") return end("ok", j);
+      if (j.result === "busy") {
+        if (tryN >= 3) return end("busy");
+        fin = true; clearTimeout(timer);
+        setTimeout(function(){ postGas(payload, tryN + 1, cb); }, BUSY_WAIT * (tryN + 1)); return;
+      }
+      if (/未知の kind/.test(String(j.message || ""))) return end("notready");
+      end("error", j.message || "");
+    }).catch(function(){ end("net"); });
+  } catch(e){ end("net"); }
+}
+/* 先生用：アドレスの最後に ?check を付けて開くと、受け側の準備ができているかだけを確かめる。
+   何も書きこまない（ping は受け側が行を足さずに返す）。 */
+(function(){
+  if (!TALK5_GAS_URL || !/[?&]check\b/.test(location.search)) return;
+  var bar = document.createElement("div"); bar.id = "checkBar";
+  bar.style.cssText = "margin:8px 0;padding:10px 12px;border:2px solid #888;border-radius:9px;background:#fff;font-size:15px;";
+  bar.textContent = "先生用チェック：受け側（成績用GAS）を確かめています…";
+  document.body.insertBefore(bar, document.body.firstChild);
+  postGas({ kind:"talk5", ping:1, ver:APP_VER }, 0, function(how, j){
+    var ok = (how === "ok" && j && j.talk5 === "ready");
+    bar.style.borderColor = ok ? "#2e7d5b" : "#c2571a";
+    bar.innerHTML = ok ? "<b>先生用チェック：OK ✓</b>　受け側の準備ができています。生徒がふりかえりを出すと、タブ「5分チャレンジ」に1行ずつ入ります。"
+      : how === "notready" ? "<b>先生用チェック：まだです。</b>成績用GASに talk5 の追加が入っていないか、「新バージョン」での再デプロイがまだです。"
+      : how === "ok" ? "<b>先生用チェック：まだです。</b>GASから返事は来ましたが、talk5 の追加が古い形です。追加ブロックを貼りなおしてください。"
+      : how === "busy" ? "<b>先生用チェック：混みあっています。</b>少し待って、読みこみなおしてください。"
+      : "<b>先生用チェック：つながりません。</b>ネット、またはGASの公開設定（アクセスできるユーザー：全員）を確かめてください。";
+  });
+})();
+(function(){
+  if (!TALK5_GAS_URL) return;
+  $("idRow").hidden = false;
+  try {   /* 同じサイトの英検アプリ・探究カルテが覚えている学年と番号があれば、入れておく（読むだけ。書かない） */
+    var y = localStorage.getItem("mado_year"), n = localStorage.getItem("mado_num");
+    if (y && /^[123]$/.test(y)) $("inCls").value = y;
+    if (n) $("inNum").value = han5(n);
+  } catch(e){}
+  $("privNote").textContent = "ふりかえりを出すと、学年・番号・点が先生のスプレッドシートに届きます。名前と会話の中身は送りません。";
+  $("footNote").innerHTML = "ふりかえりを出すと、<b>学年・番号・点</b>が先生のスプレッドシートに届きます。<b>名前と会話の中身は送りません。</b>この端末には何も残しません。";
+})();
+$("btnSend").addEventListener("click", function(){ trySend(true); });
 $("btnScore").addEventListener("click", renderScore);
 $("btnToScore").addEventListener("click", function(){ $("secPaste").scrollIntoView({ behavior:"smooth", block:"start" }); });
 $("btnCopyScore").addEventListener("click", function(){
